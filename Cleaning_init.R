@@ -8,7 +8,9 @@ setwd("/Users/Owner/Library/CloudStorage/OneDrive-UniversityofEdinburgh/#01_Diss
 # load library 
 library(dplyr)
 library(tidyr)
-library(excel)
+library(readxl)
+# install.packages('tidyverse')
+
 
 # load data 
-raw <- 
+# raw <- 
