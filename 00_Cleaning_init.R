@@ -157,7 +157,25 @@ max(summary_df$POC_MgC_ha)
 
 # Whether the relationship between the response variable is linear for co-variates
 # Pairwise linear test 
-pairs(summary_df[, c("MAOC_MgC_ha", "POC_MgC_ha", "MAOCtoPOC", "pH", "sm_perc", "O_depth_cm", "plantCN", "O_CN")])
+vars <- c("MAOC_MgC_ha", "POC_MgC_ha", "MAOCtoPOC", "pH", "sm_perc",
+          "bd_gcm3", "O_depth_cm", "plantCN", "O_CN")
+
+panel_lm <- function(x, y, ...) {
+  points(x, y, ...)
+  abline(lm(y ~ x), col = "red")
+}
+
+panel_cor <- function(x, y, ...) {
+  op <- par(usr = c(0, 1, 0, 1)); on.exit(par(op))
+  ct <- cor.test(x, y)   # uses complete pairs only
+  text(0.5, 0.5, sprintf("r = %.2f\np = %.3f", ct$estimate, ct$p.value), cex = 1.1)
+}
+
+jpeg("02_FIGURE/pairwise-comparison_priori.jpg",
+     width = 2400, height = 2400, res = 200)
+pairs(summary_df[, vars], lower.panel = panel_lm, upper.panel = panel_cor)
+dev.off()
+
 ### Findings #####
 # higher pH, lower MAOC and MAOC:POC.
 # POC and MAOC seems to have a positive relation. 
@@ -204,7 +222,15 @@ fig2
 # MAOC:POC persistence might be to do with the POC priming power. 
 ### Findings end ######
 
+### Testing relations with log-MAOC, log-MAOC/POC, and log-POC. 
+summary_df$logMAOC <- log(summary_df$MAOC_MgC_ha)
+summary_df$logMAOCtoPOC <- log(summary_df$MAOCtoPOC)
+summary_df$logPOC <- log(summary_df$POC_MgC_ha)
+vars <- c("logMAOC", "logPOC", "logMAOCtoPOC", "pH", "sm_perc",
+          "bd_gcm3", "O_depth_cm", "plantCN", "O_CN")
+pairs(summary_df[, vars])
+# so much less deviation. 
+# use log-transform. 
+dev.off()
 # save the summary 
 write.csv(summary_df, "10_CLEAN/summary_init.csv")
-
-

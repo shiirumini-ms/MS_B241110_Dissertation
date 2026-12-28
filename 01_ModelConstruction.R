@@ -27,13 +27,14 @@ library(broom.mixed)        # tidy() for mixed models
 library(ggeffects)          # predicted values
 library(emmeans)            # group means and comparisons
 library(stargazer)          # formatted regression tables
+library(effectsize).        # effect sizes 
 
 # plot styling and layout 
 library(ggpubr)             # publication-style plots
 library(ggthemes)           # extra themes
 library(gridExtra)          # arrange multiple plots
  
-# Define visualisation function ----
+# Define function ----
 theme.LPI <- function(){
   theme_bw()+
     theme(axis.text.x=element_text(size=12, angle=0, vjust=0.5, hjust=0.5, 
@@ -52,7 +53,7 @@ theme.LPI <- function(){
           legend.position= "right")
 }
 
-# Load data 
+# Load data ----
 data_path <- "10_CLEAN/summary_init.csv"
 data <- read.csv(data_path)
 
@@ -63,110 +64,135 @@ cols <- c("distance_trunk", "species", "soil_type",
 data <- data %>%
   mutate(across(all_of(cols), as.factor))
 
-# total MAOM Model ----
-m1 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + O_depth_cm + soil_type + sm_perc + pH + erica_presence + (1 | tree_ID),
+# centerise pH 
+vars <- c("pH")
+
+for (v in vars) {
+  data[[paste0(v, "_c")]] <- data[[v]] - mean(data[[v]], na.rm = TRUE)
+}
+
+# Total MAOM Model ----
+## Hypothesis 1: Total MAOM will increase upon tree planting, regardless of species.
+## Basic structure: MAOC ~ distance + species + (1 | tree_ID)
+## Linear mixed effects model 
+## Gaussian distribution 
+
+m1 <- lmer(MAOC_MgC_ha ~ distance_trunk + species + O_depth_cm + soil_type + sm_perc + pH_c + erica_presence + bd_gcm3 + (1 | tree_ID),
                  data = data) 
-m2 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + (1 | tree_ID), 
+m2 <- lmer(MAOC_MgC_ha ~ distance_trunk + species + (1 | tree_ID), 
            data = data)
-m3 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + pH + erica_presence + soil_type + (1 | tree_ID),
+m3 <- lmer(MAOC_MgC_ha ~ distance_trunk + species + pH_c + erica_presence + soil_type + (1 | tree_ID),
+           data = data) # best fitted 
+m4 <- lmer(MAOC_MgC_ha ~ distance_trunk + species + pH_c + sm_perc + O_depth_cm + (1 | tree_ID),
            data = data) 
-m4 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + pH + sm_perc + O_depth_cm + (1 | tree_ID),
+m5 <- lmer(MAOC_MgC_ha ~ distance_trunk + species + pH_c * soil_type + erica_presence + (1 | tree_ID),
            data = data) 
-m3 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + pH * soil_type + erica_presence + (1 | tree_ID),
+m6 <- lmer(MAOC_MgC_ha ~ distance_trunk + species + pH_c + soil_type + (1 | tree_ID),
+                 data = data) # second best fit  
+m7 <- lmer(MAOC_MgC_ha ~ distance_trunk + species + pH_c +  (1 | tree_ID),
            data = data) 
-m6 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + pH + soil_type + (1 | tree_ID),
-                 data = data) ##### best fit 
-m7 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + pH +  (1 | tree_ID),
+m8 <- lmer(MAOC_MgC_ha ~ distance_trunk + species + soil_type +  (1 | tree_ID),
            data = data) 
-m8 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + soil_type +  (1 | tree_ID),
-           data = data) 
+m9 <- lmer(MAOC_MgC_ha ~ distance_trunk + (1 | tree_ID), data=data)
 
-# Posterior Checks ----
-# ---- Akaieke Information Criteria (comparison) ----
-AIC(m1, m2, m3, m4, m6, m7, m8) 
-# m6 is the best fit. 
-# AIC 59.1 
-# pH is the best fit 
-# ---- Collinearity ----
-x <- check_collinearity(m6) # VIF 
+## Posterior Checks ----
+### Akaieke Information Criteria (comparison) ----
+AIC(m1, m2, m3, m4, m6, m7, m8, m9) 
+# m3  df = 9, AIC = 243.9819 best fit
+
+### Likelihood Ratio Test to Avoid Overfitting ----
+anova(m3, test="LRT")
+# pH and soil_type as most significant, non-significant erica-presence. 
+# remove erica_presence, keep pH, soil type, and distance_trunk. 
+mod.full <- m3 
+mod.reduced <- lmer(MAOC_MgC_ha ~ distance_trunk + species + pH_c + soil_type + (1 | tree_ID),
+                    data = data) 
+anova(mod.reduced, mod.full, test="LRT")
+# p = 0.08182, no significant difference. 
+# no evidence that the full model is better. 
+# alpha = 0.05 as a threshold. 
+
+# the final model: 
+MAOCtotal.final <- lmer(MAOC_MgC_ha ~ distance_trunk + species + pH_c + soil_type + (1 | tree_ID),
+                  data = data)
+
+### Collinearity ----
+x <- check_collinearity(MAOCtotal.final) # VIF 
 plot(x)
-
+## VIF < 2 
 ## low correlation 
-## variance inflation factor (VIF) <5, low collinearity. 
 
-# ---- Assumption checks ----
-plot(simulateResiduals(m6)) 
+# Assumption checks ----
+## DHARMa test ----
+plot(simulateResiduals(MAOCtotal.final)) 
 # QQplot 
-# KS test, deviation n.s. : No significant deviation of residuals from the uniform distribution 
-# Dispersion test (p = 0.632): There is no over/under fitting 
+# KS test, deviation n.s. (p =0.25) : No significant deviation of residuals from the uniform distribution 
+# Dispersion test (p = 0.552): There is no over/under fitting 
 # Outlier test (p = 1): NO excess outliers 
 # Residual vs. predicted: No significant pattern detected. 
 ## Residual vs. predicted: SIGNIFICANT quantile DEVIATION 
+## U-shaped curve, the right end slightly > 0.75 quantile 
+sim <- simulateResiduals(MAOCtotal.final, n = 1000)
 
-sim <- simulateResiduals(m6, n = 1000)
+d6 <- model.frame(MAOCtotal.final)
+plotResiduals(sim, d6$species) # n.s. 
+plotResiduals(sim, d6$soil_type) # n.s. 
+plotResiduals(sim, d6$pH) # n.s. 
 
-d6 <- model.frame(m6)
-plotResiduals(sim, d6$species) # within 
-plotResiduals(sim, d6$soil_type)
-plotResiduals(sim, d6$pH) 
+# Total log-MAOM Model ----
+MAOCtotal.log <- lmer(logMAOC ~ distance_trunk + species + pH_c + soil_type + (1 | tree_ID),
+                        data = data)
 
+## DHARMa test ----
+png(filename = "02_FIGURE/totalMAOM_dharma.png", width=2400, height=1500, res = 220)
+plot(simulateResiduals(MAOCtotal.log)) 
+dev.off()
+# residual vs. predicted - no significant problems detected
+# Deviation n.s. (p = 0.35)
+# Outlier n.s. (p = 0.31)
+# Dispersion n.s. (p = 0.54)
 
-check_model(m6)
-## posterior predictive check = model might be over-fitting
-##  there is a group that slightly has a different mean from the original one 
-
+## Visual check ---- 
+check_model(MAOCtotal.log)
 ## homogeneity of variance is ensured. 
-## collineraity (VIF) < 5 
+## collineraity (VIF) < 2 
 ## normality of random effects fit along the line 
-## linearity is NOT met (residuals vs. fitted)
-## no influential observations 
+## linearity met (residual vs. fitted)
+## influential observations (treeID4, near-tree)
 ## normality of residuals met 
-
-# check singularity 
-check_singularity(m6)
+ 
+## Check singularity ----
+check_singularity(MAOCtotal.log)
 # false 
 
 # Accuracy Assessment ---- 
-# r-squared 
-R2GLMER(m3)
-# marginal : r2 = 17.30%
-# conditional : r2 = 71.79% 
+## R2, AIC, BIC, RMSE, ICC, Sigma (logged)
+perf <- as.data.frame(model_performance(MAOCtotal.log))
 
-# RMSE 
-pred <- predict(m3)
-obs <- data$MAOC_kgC_m2
-rmse <- sqrt(mean((obs - pred)^2))
+## RMSE (back transformed)
+pred <- exp(predict(MAOCtotal.log))  # includes random effects
+obs  <- exp(model.response(model.frame(MAOCtotal.log)))
+
+perf$RMSE_MgCha <- sqrt(mean((obs - pred)^2))
+
+## label the log-scale values so they aren't confused with MgC/ha
+names(perf)[names(perf) == "RMSE"]  <- "RMSE_log"
+names(perf)[names(perf) == "Sigma"] <- "Sigma_log"
+
+write.csv(perf, "03_RESULT/logMAOM_performance.csv", row.names = FALSE)
 
 # get data with confidence intervals 
-# there is no significant difference bewteen total MAOM and distance from tree trunk nor species. 
+# get data with random and fixed effects 
+CIs <- tidy(MAOCtotal.log, effects = "fixed", conf.int = TRUE, exponentiate =TRUE) # Wald, 95%
+write.csv(CIs, "03_RESULT/totalMAOM_estimate_cis.csv", row.names = FALSE)
 
-# Revisiting total MAOM model WITHOUT soil_type ----
-## without soil_type <- same conclusion.
-data2 <- data %>% 
-  filter(soil_type == "podzol") %>%
-  droplevels()
+# Effect size F test 
+p_F <- anova(MAOCtotal.log, test="Kenward Roger")
 
-## model 
-m9 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + (1 | tree_ID),
-           data = data2)
-m10 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species + pH +  (1 | tree_ID),
-           data = data2) # best fit #### final accepted model 
-m11 <- lmer(MAOC_kgC_m2 ~ distance_trunk + species * pH +  (1 | tree_ID),
-           data = data2) 
+# Eta-squared 
+eta_squared(MAOCtotal.log , partial = TRUE)
 
-## Akaieke Information Criteria (model comparison)
-AIC(m9, m10, m11)
-#m10 is best fit. 
-
-summary(m10) 
-# no difference in total MAOM between distances and species 
-# significantly related to pH 
-
-data2$pH_c <- data2$pH - mean(data2$pH, na.rm = TRUE)
-m10 <- lmer(MAOC_kgC_m2 ~ distance_trunk * species + pH_c + (1 | tree_ID),
-            data = data2)
-summary(m10)
-hist(data2$pH)
+# MAOC/POC Model ----
 
 # ---- Collinearity ----
 x <- check_collinearity(m10) # VIF 
