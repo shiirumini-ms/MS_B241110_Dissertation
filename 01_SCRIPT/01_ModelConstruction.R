@@ -1,6 +1,8 @@
 # Date: 23/12/26 
 # Author: Mako Shibata (s2471259@ed.ac.uk)
-# Aim: Select the best fit models 
+# Aim: Select the best fit models and run model statistics
+# Aim2: Export results & figures
+
 
 # Set wd ----
 setwd("/Users/Owner/Library/CloudStorage/OneDrive-UniversityofEdinburgh/#01_Dissertation/data/MS_B241110_Dissertation")
@@ -8,6 +10,7 @@ setwd("/Users/Owner/Library/CloudStorage/OneDrive-UniversityofEdinburgh/#01_Diss
 # Load library ----
 # tidying 
 library(dplyr)
+library(tibble)
 
 # model fitting 
 library(lme4)               # lmer(), glmer()
@@ -27,12 +30,13 @@ library(broom.mixed)        # tidy() for mixed models
 library(ggeffects)          # predicted values
 library(emmeans)            # group means and comparisons
 library(stargazer)          # formatted regression tables
-library(effectsize).        # effect sizes 
+library(effectsize)         # effect sizes 
 
 # plot styling and layout 
 library(ggpubr)             # publication-style plots
 library(ggthemes)           # extra themes
 library(gridExtra)          # arrange multiple plots
+library(fishualize)         # colour palette
  
 # Define function ----
 theme.LPI <- function(){
@@ -122,8 +126,8 @@ plot(x)
 ## VIF < 2 
 ## low correlation 
 
-# Assumption checks ----
-## DHARMa test ----
+## Assumption checks ----
+### DHARMa test ----
 plot(simulateResiduals(MAOCtotal.final)) 
 # QQplot 
 # KS test, deviation n.s. (p =0.25) : No significant deviation of residuals from the uniform distribution 
@@ -143,7 +147,8 @@ plotResiduals(sim, d6$pH) # n.s.
 MAOCtotal.log <- lmer(logMAOC ~ distance_trunk + species + pH_c + soil_type + (1 | tree_ID),
                         data = data)
 
-## DHARMa test ----
+## Assumption checks ----
+### DHARMa test ----
 png(filename = "02_FIGURE/totalMAOM_dharma.png", width=2400, height=1500, res = 220)
 plot(simulateResiduals(MAOCtotal.log)) 
 dev.off()
@@ -152,8 +157,10 @@ dev.off()
 # Outlier n.s. (p = 0.31)
 # Dispersion n.s. (p = 0.54)
 
-## Visual check ---- 
+### Visual check ---- 
+png(filename = "02_FIGURE/totalMAOM_assumptioncheck.png", width=3000, height=2000, res=220)
 check_model(MAOCtotal.log)
+dev.off()
 ## homogeneity of variance is ensured. 
 ## collineraity (VIF) < 2 
 ## normality of random effects fit along the line 
@@ -161,36 +168,88 @@ check_model(MAOCtotal.log)
 ## influential observations (treeID4, near-tree)
 ## normality of residuals met 
  
-## Check singularity ----
+### Check singularity ----
 check_singularity(MAOCtotal.log)
 # false 
 
-# Accuracy Assessment ---- 
-## R2, AIC, BIC, RMSE, ICC, Sigma (logged)
+## Accuracy Assessment ---- 
+### R2, AIC, BIC, RMSE, ICC, Sigma (logged) ----
 perf <- as.data.frame(model_performance(MAOCtotal.log))
 
-## RMSE (back transformed)
+### RMSE (back transformed) 
 pred <- exp(predict(MAOCtotal.log))  # includes random effects
 obs  <- exp(model.response(model.frame(MAOCtotal.log)))
 
 perf$RMSE_MgCha <- sqrt(mean((obs - pred)^2))
 
-## label the log-scale values so they aren't confused with MgC/ha
+# label the log-scale values so they aren't confused with MgC/ha
 names(perf)[names(perf) == "RMSE"]  <- "RMSE_log"
 names(perf)[names(perf) == "Sigma"] <- "Sigma_log"
 
-write.csv(perf, "03_RESULT/logMAOM_performance.csv", row.names = FALSE)
+# save overall model performance 
+write.csv(perf, "03_RESULT/totalMAOMlog_performance.csv", row.names = FALSE)
 
+### Estimates & CIs ---- 
 # get data with confidence intervals 
 # get data with random and fixed effects 
 CIs <- tidy(MAOCtotal.log, effects = "fixed", conf.int = TRUE, exponentiate =TRUE) # Wald, 95%
 write.csv(CIs, "03_RESULT/totalMAOM_estimate_cis.csv", row.names = FALSE)
 
-# Effect size F test 
+### Effects of Fixed Terms ----
+## effect Significance F test 
 p_F <- anova(MAOCtotal.log, test="Kenward Roger")
 
-# Eta-squared 
-eta_squared(MAOCtotal.log , partial = TRUE)
+## effect size partial eta-squared test 
+eta <- eta_squared(MAOCtotal.log , partial = TRUE)
+
+## summarise into a single table 
+aov_tab <- p_F %>% 
+  rownames_to_column("Parameter")
+
+final_tab <- aov_tab %>% 
+  left_join(eta, by = "Parameter") %>% 
+  transmute(
+    Response = "Total MAOM (log)", 
+    `Predictor (fixed)` = Parameter, 
+    `F-value` = round(`F value`, 2), 
+    `df num` = NumDF, 
+    `df den` = round(DenDF, 1), 
+    `p-value` = ifelse(`Pr(>F)` < 0.001, "<0.001", 
+                       sprintf("%.3f", `Pr(>F)`)), 
+    `partial eta2`       = round(Eta2_partial, 3),
+    significance         = as.character(cut(`Pr(>F)`,
+                                            breaks = c(-Inf, 0.001, 0.01, 0.05, 0.1, Inf),
+                                            labels = c("***", "**", "*", ".", "n.s."),
+                                            right = FALSE))
+  )
+
+write.csv(final_tab, "03_RESULT/totalMAOMlog_effectsizes.csv")
+
+## Visualisation ----
+## use the data the model was fitted to
+## get confidence interval + mean in each group 
+emm_log <- emmeans(MAOCtotal.log, ~ distance_trunk,
+                   lmer.df = "kenward-roger")
+emm_log <- update(emm_log, tran = "log")    # natural log, i.e. log()
+emm <- as.data.frame(summary(emm_log, type = "response"))
+
+ggplot() +
+  geom_jitter(data = data, aes(distance_trunk, MAOC_MgC_ha),
+              width = 0.1, height = 0, alpha = 0.4) +
+  geom_pointrange(data = emm,
+                  aes(distance_trunk, response, 
+                      ymin = lower.CL, ymax = upper.CL),
+                  colour = "firebrick", size = 0.8) +
+  labs(x = "Distance from trunk", y = "Total MAOM") + 
+  theme.LPI()
+# create barplot for average estimate; confidence intervals with T shaped bars
+# change N and B order (N first)
+# change N to 0.5 m from trunk, change B to 7.0 m from trunk
+# y-axis as (Distance from trunk (m))
+# use the colour palette 
+# R2, RMSE, n=x per each sample 
+
+ 
 
 # MAOC/POC Model ----
 

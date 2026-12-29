@@ -1,0 +1,5 @@
+"","Response","Predictor (fixed)","F-value","df num","df den","p-value","partial eta2","significance"
+"1","Total MAOM (log)","distance_trunk",3.09,1,23.2,"0.092",0.117,"."
+"2","Total MAOM (log)","species",0.23,1,25.1,"0.639",0.009,"n.s."
+"3","Total MAOM (log)","pH_c",25.23,1,41.5,"<0.001",0.378,"***"
+"4","Total MAOM (log)","soil_type",11.76,2,36.2,"<0.001",0.394,"***"
