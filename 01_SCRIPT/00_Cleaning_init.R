@@ -1,3 +1,4 @@
+'atop("Marginal" ~ R^2 == "%.2f", "Conditional" ~ R^2 == "%.2f", "RMSE" == "%.2f" ~ "Mg C" ~ ha^{-1})',
 # 16/12/26 
 # Mako Shibata (s2471259@ed.ac.uk)
 # Aim: clean and pre-check data formats for model construction 
